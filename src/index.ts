@@ -237,9 +237,8 @@ export default {
         }
 
         let sendSuccess = false;
-        let lastError = '';
 
-        // 优先策略 1：如果配置了 RESEND_API_KEY，使用 Resend 发件（支持全网任意邮箱，无白名单限制）
+        // 途径 A：如果配置了 RESEND_API_KEY，专走 Resend 发件（不再回退到 Cloudflare 原生，避免报错被冲刷覆盖）
         if (env.RESEND_API_KEY && env.RESEND_API_KEY.trim() !== '') {
           try {
             const isHtml = /<[a-z][\s\S]*>/i.test(content);
@@ -264,16 +263,14 @@ export default {
               const resendData = (await resendRes.json().catch(() => null)) as any;
               console.error('[Resend Error]', resendData);
               const errMsg = resendData?.message || (typeof resendData === 'string' ? resendData : JSON.stringify(resendData));
-              lastError = 'Resend 发信失败: ' + errMsg;
+              return jsonResponse({ error: `Resend 发信失败: ${errMsg}` }, 400);
             }
           } catch (err: any) {
             console.error('[Resend Exception]', err);
-            lastError = err.message || 'Resend 请求异常';
+            return jsonResponse({ error: `Resend 请求异常: ${err.message}` }, 500);
           }
-        }
-
-        // 策略 2：如果未配置 Resend，尝试使用 Cloudflare 原生 Send Email 绑定
-        if (!sendSuccess && env.SEND_EMAIL) {
+        } else if (env.SEND_EMAIL) {
+          // 途径 B：仅在未配置 Resend 时，才使用 Cloudflare 原生 Send Email 绑定
           try {
             const rawMime = buildMimeMessage(from, to, subject, content);
             const emailMsg = new EmailMessage(from, to, rawMime);
@@ -282,19 +279,16 @@ export default {
           } catch (err: any) {
             console.error('[Cloudflare Send Email Error]', err);
             if (err.message && err.message.includes('not a verified address')) {
-              lastError = 'Cloudflare 原生发件限制：目标地址未在 Cloudflare Email Routing 中验证。请在 Cloudflare Worker 的 Variables 中添加 RESEND_API_KEY 解锁全网任意邮箱发信。';
-            } else {
-              lastError = err.message || 'Cloudflare Send Email 报错';
+              return jsonResponse({ error: 'Cloudflare 原生发件限制：目标收件人未在 Cloudflare Email Routing 中验证。建议在 Worker 的 Variables 中添加 RESEND_API_KEY 解锁全网任意邮箱发信。' }, 400);
             }
+            return jsonResponse({ error: `Cloudflare Send Email 报错: ${err.message || '未知错误'}` }, 400);
           }
+        } else {
+          return jsonResponse({ error: '未检测到可用发信通道。请在 Cloudflare 为该 Worker 添加 RESEND_API_KEY 或绑定 Send Email。' }, 400);
         }
 
-        // 途径 C：如果均未成功
         if (!sendSuccess) {
-          const reason = lastError
-            ? `发信失败: ${lastError}`
-            : '未检测到可用发信通道。请在 Cloudflare 为该 Worker 绑定 Send Email (send_email) 或配置 RESEND_API_KEY。';
-          return jsonResponse({ error: reason }, 500);
+          return jsonResponse({ error: '发信失败，未知错误' }, 500);
         }
 
         // 发信成功后，同时存入 D1 数据库以便查看已发记录
