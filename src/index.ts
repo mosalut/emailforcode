@@ -12,6 +12,7 @@ export interface Env {
   RESEND_API_KEY?: string;
   ACCESS_PASSWORD?: string;
   SITE_TITLE?: string;
+  DEFAULT_FROM_DOMAIN?: string;
 }
 
 export interface AttachmentMeta {
@@ -114,7 +115,9 @@ export default {
 
     // 1. Web 页面
     if (pathname === '/' || pathname === '/index.html') {
-      const html = getHtml(env.SITE_TITLE || 'Cloudflare Email Inbox', Boolean(env.ACCESS_PASSWORD));
+      const defaultDomain = env.DEFAULT_FROM_DOMAIN || '';
+      const defaultTitle = defaultDomain ? `${defaultDomain} 邮箱收件箱` : 'Cloudflare Email Inbox';
+      const html = getHtml(env.SITE_TITLE || defaultTitle, Boolean(env.ACCESS_PASSWORD), defaultDomain);
       return new Response(html, {
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
@@ -219,7 +222,9 @@ export default {
           content?: string;
         };
 
-        const from = (body.from || 'admin@mosalut.asia').trim();
+        const defaultDomain = env.DEFAULT_FROM_DOMAIN || '';
+        const defaultFrom = defaultDomain ? `admin@${defaultDomain}` : 'admin@mosalut.asia';
+        const from = (body.from || defaultFrom).trim();
         const to = (body.to || '').trim();
         const subject = (body.subject || '(无主题)').trim();
         const content = (body.content || '').trim();
@@ -291,6 +296,7 @@ export default {
         const outId = crypto.randomUUID();
         const now = Date.now();
         const isHtml = /<[a-z][\s\S]*>/i.test(content);
+        const outDomain = from.includes('@') ? from.split('@')[1] : (defaultDomain || 'local');
         await env.DB.prepare(`
           INSERT INTO emails (
             id, message_id, from_address, from_name, to_address,
@@ -299,7 +305,7 @@ export default {
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '[]', 1, ?)
         `).bind(
           outId,
-          `<out-${now}@mosalut.asia>`,
+          `<out-${now}@${outDomain}>`,
           from,
           '发件存根',
           to,

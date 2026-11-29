@@ -1,4 +1,5 @@
-export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: boolean = false): string {
+export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: boolean = false, defaultDomain: string = ""): string {
+  const safeDomain = defaultDomain.replace(/[&<>"']/g, '');
   return `<!DOCTYPE html>
 <html lang="zh-CN" class="h-full bg-slate-50">
 <head>
@@ -199,9 +200,9 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       <form onsubmit="handleSendEmail(event)" class="flex-1 overflow-y-auto p-5 space-y-3.5">
         <div>
           <label class="block text-xs font-medium text-slate-500 mb-1">发件人 (From)</label>
-          <input type="text" id="sendFrom" placeholder="如 admin@mosalut.asia 或 onboarding@resend.dev" 
+          <input type="text" id="sendFrom" placeholder="${defaultDomain ? `如 admin@${defaultDomain}` : '发件人邮箱，如 admin@yourdomain.com'}" 
             class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition" required>
-          <p class="text-[11px] text-slate-400 mt-1">💡 提示：若未在 Resend 绑定自定义域名，发件人请填 <span class="text-sky-600 underline cursor-pointer" onclick="document.getElementById('sendFrom').value='onboarding@resend.dev'">onboarding@resend.dev</span>；绑定后可直接用任意 @mosalut.asia 发件。</p>
+          <p class="text-[11px] text-slate-400 mt-1">💡 提示：若未在 Resend 绑定自定义域名，发件人请填 <span class="text-sky-600 underline cursor-pointer" onclick="document.getElementById('sendFrom').value='onboarding@resend.dev'">onboarding@resend.dev</span>；绑定后可直接用自定义域名发件。</p>
         </div>
 
         <div>
@@ -384,7 +385,7 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
           <div class="p-12 text-center text-slate-400 text-xs">
             <i class="fa-regular fa-folder-open text-2xl mb-2 text-slate-300"></i>
             <p>暂无收到的邮件</p>
-            <p class="text-[11px] text-slate-400 mt-1">发往 *@mosalut.asia 的邮件将实时出现在这里</p>
+            <p class="text-[11px] text-slate-400 mt-1">${safeDomain ? `发往 *@${safeDomain} 的邮件将实时出现在这里` : '发往你域名的邮件将实时出现在这里'}</p>
           </div>\`;
         return;
       }
@@ -556,12 +557,14 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       }
     }
 
+    const DEFAULT_DOMAIN = "${defaultDomain}";
+
     // ================= 写邮件与发送功能 =================
     function openComposeModal() {
       document.getElementById('composeModal').classList.remove('hidden');
       const fromInput = document.getElementById('sendFrom');
-      if (!fromInput.value) {
-        fromInput.value = 'admin@mosalut.asia';
+      if (!fromInput.value && DEFAULT_DOMAIN) {
+        fromInput.value = 'admin@' + DEFAULT_DOMAIN;
       }
       document.getElementById('sendTo').focus();
     }

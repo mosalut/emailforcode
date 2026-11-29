@@ -6,21 +6,16 @@
   "compatibility_flags": [
     "nodejs_compat"
   ],
-  "d1_databases": [
-    {
-      "binding": "DB",
-      "database_name": "email-db",
-      "database_id": "41043973-3954-425c-8c1e-dbb59f03a8b7"
-    }
-  ],
   "send_email": [
     {
       "name": "SEND_EMAIL"
     }
   ],
   "vars": {
-    "ACCESS_PASSWORD": "",
+    // 基础默认值，各账号可在 Cloudflare 控制台后台的「Variables and Secrets」中直接覆盖
     "SITE_TITLE": "Cloudflare Email Inbox",
-    "RESEND_API_KEY": "re_T2PBkWLa_K7XgYQrJP5yzG5nQXiSYx8Wi"
+    "DEFAULT_FROM_DOMAIN": "",
+    "RESEND_API_KEY": "",
+    "ACCESS_PASSWORD": ""
   }
 }
