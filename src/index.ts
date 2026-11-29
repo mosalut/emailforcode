@@ -1,8 +1,15 @@
 import PostalMime from 'postal-mime';
+import { EmailMessage } from 'cloudflare:email';
 import { getHtml } from './ui';
+
+export interface SendEmailBinding {
+  send(message: EmailMessage): Promise<void>;
+}
 
 export interface Env {
   DB: D1Database;
+  SEND_EMAIL?: SendEmailBinding;
+  RESEND_API_KEY?: string;
   ACCESS_PASSWORD?: string;
   SITE_TITLE?: string;
 }
@@ -124,57 +131,12 @@ export default {
       return jsonResponse({ status: 'ok' });
     }
 
-    // 3. 模拟测试邮件 API (写入 D1)
-    if (pathname === '/api/mock-test' && request.method === 'POST') {
-      if (!checkAuth()) return jsonResponse({ error: 'Unauthorized' }, 401);
-
-      const id = crypto.randomUUID();
-      const createdAt = Date.now();
-      const subject = '欢迎使用 Cloudflare 邮件渲染服务 (测试邮件)';
-      const fromAddress = 'support@service.com';
-      const fromName = 'Customer Support';
-      const toAddress = 'test@mosalut.asia';
-      const textContent = '您好！\n\n这是一封测试邮件，已成功写入 D1 数据库！';
-      const htmlContent = `
-        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-          <div style="text-align: center; margin-bottom: 24px;">
-            <span style="display: inline-block; padding: 8px 16px; background: #0284c7; color: white; border-radius: 9999px; font-size: 14px; font-weight: 600;">Cloudflare Email + D1</span>
-          </div>
-          <h2 style="color: #0f172a; margin-top: 0;">🎉 D1 数据库邮件测试成功！</h2>
-          <p style="color: #475569; line-height: 1.6;">
-            你好！发往 <strong>*@mosalut.asia</strong> 的邮件会由 Cloudflare Email Routing 接收并保存至 D1 数据库。
-          </p>
-          <div style="background: #f0fdf4; border-left: 4px solid #22c55e; padding: 12px 16px; margin: 20px 0; border-radius: 4px;">
-            <p style="margin: 0; color: #166534; font-size: 14px;">
-              ✅ <strong>状态：</strong> D1 数据库已正式连接，无论何时刷新页面，邮件都会完整持久化保存！
-            </p>
-          </div>
-          <p style="color: #94a3b8; font-size: 12px; margin-top: 32px; border-top: 1px solid #f1f5f9; padding-top: 16px;">
-            时间：${new Date().toLocaleString('zh-CN')}
-          </p>
-        </div>
-      `;
-
-      await env.DB.prepare(`
-        INSERT INTO emails (
-          id, message_id, from_address, from_name, to_address,
-          subject, text_content, html_content, raw_size,
-          has_attachments, attachments_json, is_read, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-      `).bind(
-        id, '<test-' + createdAt + '@mock.local>', fromAddress, fromName, toAddress,
-        subject, textContent, htmlContent, 1420, 0, '[]', createdAt
-      ).run();
-
-      return jsonResponse({ success: true, email: { id, subject, from_address: fromAddress, to_address: toAddress, created_at: createdAt } });
-    }
-
-    // 后续 API 鉴权
+    // 后续 API 统一鉴权
     if (!checkAuth()) {
       return jsonResponse({ error: 'Unauthorized' }, 401);
     }
 
-    // 4. API: 邮件列表 (从 D1 查询)
+    // 3. API: 邮件列表 (从 D1 查询)
     if (pathname === '/api/emails' && request.method === 'GET') {
       const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
       const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit') || '20', 10)));
@@ -214,7 +176,7 @@ export default {
       });
     }
 
-    // 5. API: 邮件详情查询 (从 D1 获取)
+    // 4. API: 邮件详情查询 (GET /api/emails/:id)
     const emailDetailMatch = pathname.match(/^\/api\/emails\/([a-zA-Z0-9_-]+)$/);
     if (emailDetailMatch && request.method === 'GET') {
       const emailId = emailDetailMatch[1];
@@ -226,6 +188,7 @@ export default {
         return jsonResponse({ error: 'Email not found' }, 404);
       }
 
+      // 将邮件标记为已读
       ctx.waitUntil(
         env.DB.prepare('UPDATE emails SET is_read = 1 WHERE id = ?').bind(emailId).run()
       );
@@ -233,16 +196,164 @@ export default {
       return jsonResponse(email);
     }
 
-    // 6. API: 删除邮件 (从 D1 删除)
+    // 5. API: 删除单封邮件 (DELETE /api/emails/:id)
     if (emailDetailMatch && request.method === 'DELETE') {
       const emailId = emailDetailMatch[1];
       await env.DB.prepare('DELETE FROM emails WHERE id = ?').bind(emailId).run();
       return jsonResponse({ success: true, deletedId: emailId });
     }
 
+    // 6. API: 清空全部邮件 (POST /api/emails/clear-all)
+    if (pathname === '/api/emails/clear-all' && request.method === 'POST') {
+      await env.DB.prepare('DELETE FROM emails').run();
+      return jsonResponse({ success: true, message: 'All emails cleared' });
+    }
+
+    // 7. API: 发送邮件 (POST /api/send)
+    if (pathname === '/api/send' && request.method === 'POST') {
+      try {
+        const body = (await request.json()) as {
+          from?: string;
+          to?: string;
+          subject?: string;
+          content?: string;
+        };
+
+        const from = (body.from || 'admin@mosalut.asia').trim();
+        const to = (body.to || '').trim();
+        const subject = (body.subject || '(无主题)').trim();
+        const content = (body.content || '').trim();
+
+        if (!to) {
+          return jsonResponse({ error: '收件人地址不能为空' }, 400);
+        }
+        if (!content) {
+          return jsonResponse({ error: '邮件正文内容不能为空' }, 400);
+        }
+
+        let sendSuccess = false;
+        let lastError = '';
+
+        // 途径 A：Cloudflare 原生 Send Email 绑定
+        if (env.SEND_EMAIL) {
+          try {
+            const rawMime = buildMimeMessage(from, to, subject, content);
+            const emailMsg = new EmailMessage(from, to, rawMime);
+            await env.SEND_EMAIL.send(emailMsg);
+            sendSuccess = true;
+          } catch (err: any) {
+            console.error('[Cloudflare Send Email Error]', err);
+            lastError = err.message || 'Cloudflare Send Email 报错';
+          }
+        }
+
+        // 途径 B：Resend API 发件 (如果配置了 RESEND_API_KEY)
+        if (!sendSuccess && env.RESEND_API_KEY) {
+          try {
+            const isHtml = /<[a-z][\s\S]*>/i.test(content);
+            const resendRes = await fetch('https://api.resend.com/emails', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${env.RESEND_API_KEY}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                from: `${from.split('@')[0]} <${from}>`,
+                to: [to],
+                subject,
+                [isHtml ? 'html' : 'text']: content,
+              }),
+            });
+
+            if (resendRes.ok) {
+              sendSuccess = true;
+            } else {
+              const resendErr = await resendRes.text();
+              console.error('[Resend Error]', resendErr);
+              lastError = 'Resend 发送错误: ' + resendErr;
+            }
+          } catch (err: any) {
+            console.error('[Resend Exception]', err);
+            lastError = err.message || 'Resend 请求异常';
+          }
+        }
+
+        // 途径 C：如果均未成功
+        if (!sendSuccess) {
+          const reason = lastError
+            ? `发信失败: ${lastError}`
+            : '未检测到可用发信通道。请在 Cloudflare 为该 Worker 绑定 Send Email (send_email) 或配置 RESEND_API_KEY。';
+          return jsonResponse({ error: reason }, 500);
+        }
+
+        // 发信成功后，同时存入 D1 数据库以便查看已发记录
+        const outId = crypto.randomUUID();
+        const now = Date.now();
+        const isHtml = /<[a-z][\s\S]*>/i.test(content);
+        await env.DB.prepare(`
+          INSERT INTO emails (
+            id, message_id, from_address, from_name, to_address,
+            subject, text_content, html_content, raw_size,
+            has_attachments, attachments_json, is_read, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '[]', 1, ?)
+        `).bind(
+          outId,
+          `<out-${now}@mosalut.asia>`,
+          from,
+          '发件存根',
+          to,
+          `[已发送] ${subject}`,
+          isHtml ? '' : content,
+          isHtml ? content : `<pre style="white-space:pre-wrap;font-family:sans-serif;">${escapeHtml(content)}</pre>`,
+          content.length,
+          now
+        ).run();
+
+        return jsonResponse({ success: true, messageId: outId });
+      } catch (err: any) {
+        return jsonResponse({ error: err.message || '发送邮件处理失败' }, 500);
+      }
+    }
+
+    // 404
     return jsonResponse({ error: 'Not Found' }, 404);
   },
 };
+
+/**
+ * 组装基础 MIME 邮件文本 (兼容 RFC 2822 / UTF-8)
+ */
+function buildMimeMessage(from: string, to: string, subject: string, content: string): string {
+  // UTF-8 Base64 编码主题避免中文乱码
+  const encodedSubject = `=?UTF-8?B?${btoa(unescape(encodeURIComponent(subject)))}?=`;
+  const isHtml = /<[a-z][\s\S]*>/i.test(content);
+  const contentType = isHtml ? 'text/html; charset=UTF-8' : 'text/plain; charset=UTF-8';
+  const dateStr = new Date().toUTCString();
+  const domain = from.includes('@') ? from.split('@')[1] : 'mosalut.asia';
+  const messageId = `<${crypto.randomUUID()}@${domain}>`;
+
+  return [
+    `From: ${from}`,
+    `To: ${to}`,
+    `Subject: ${encodedSubject}`,
+    `Date: ${dateStr}`,
+    `Message-ID: ${messageId}`,
+    `MIME-Version: 1.0`,
+    `Content-Type: ${contentType}`,
+    `Content-Transfer-Encoding: 8bit`,
+    ``,
+    content,
+  ].join('\r\n');
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
 
 function jsonResponse(data: unknown, status: number = 200): Response {
   return new Response(JSON.stringify(data), {

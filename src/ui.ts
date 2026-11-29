@@ -43,18 +43,30 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       </div>
       <div>
         <h1 class="text-base font-semibold leading-tight text-slate-900">${title}</h1>
-        <p class="text-xs text-slate-500">Cloudflare Email Worker 接收与渲染服务</p>
+        <p class="text-xs text-slate-500">Cloudflare Email 接收、渲染与发送服务</p>
       </div>
     </div>
+    
+    <!-- 右侧操作栏 -->
     <div class="flex items-center space-x-2">
-      <button onclick="sendMockEmail()" class="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-lg transition-colors border border-sky-200" title="无需真实发信即可测试 Web 渲染">
-        <i class="fa-solid fa-flask"></i>
-        <span>生成测试邮件</span>
+      <!-- 写邮件按钮 -->
+      <button onclick="openComposeModal()" class="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 active:bg-sky-800 rounded-lg transition-colors shadow-sm">
+        <i class="fa-solid fa-paper-plane"></i>
+        <span>写邮件</span>
       </button>
+
+      <!-- 清空所有邮件 -->
+      <button onclick="clearAllEmails()" class="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-slate-200" title="清空收件箱中的全部邮件">
+        <i class="fa-regular fa-trash-can"></i>
+        <span class="hidden sm:inline">清空全部</span>
+      </button>
+
+      <!-- 刷新按钮 -->
       <button id="refreshBtn" onclick="loadEmails()" class="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
         <i class="fa-solid fa-rotate-right" id="refreshIcon"></i>
         <span>刷新</span>
       </button>
+
       <div id="authArea" class="hidden">
         <button onclick="logout()" class="inline-flex items-center space-x-1 px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="退出登录">
           <i class="fa-solid fa-arrow-right-from-bracket"></i>
@@ -78,7 +90,7 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
         </div>
         <div class="flex items-center justify-between text-xs text-slate-500 px-1">
           <span id="emailCountText">正在载入...</span>
-          <span class="text-[11px] text-slate-400">自动同步</span>
+          <span class="text-[11px] text-slate-400">自动同步 (30s)</span>
         </div>
       </div>
 
@@ -123,9 +135,9 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
               <button onclick="backToListOnMobile()" class="md:hidden px-2.5 py-1 text-xs bg-slate-100 rounded text-slate-600">
                 <i class="fa-solid fa-arrow-left"></i> 返回
               </button>
-              <button onclick="deleteCurrentEmail()" class="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition">
+              <button onclick="deleteCurrentEmail()" class="inline-flex items-center space-x-1 px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 hover:bg-red-100 active:bg-red-200 rounded-lg transition" title="删除此邮件">
                 <i class="fa-regular fa-trash-can"></i>
-                <span>删除</span>
+                <span>删除此邮件</span>
               </button>
             </div>
           </div>
@@ -168,6 +180,62 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       </div>
     </section>
   </main>
+
+  <!-- 写邮件模态弹窗 (Compose Modal) -->
+  <div id="composeModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200 max-h-[90vh]">
+      <!-- 弹窗顶栏 -->
+      <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+        <div class="flex items-center space-x-2 text-slate-800 font-semibold text-sm">
+          <i class="fa-solid fa-pen-to-square text-sky-600"></i>
+          <span>新邮件</span>
+        </div>
+        <button onclick="closeComposeModal()" class="text-slate-400 hover:text-slate-600 text-sm p-1 rounded-lg hover:bg-slate-200 transition">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- 表单内容 -->
+      <form onsubmit="handleSendEmail(event)" class="flex-1 overflow-y-auto p-5 space-y-3.5">
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">发件人 (From)</label>
+          <input type="text" id="sendFrom" placeholder="如 admin@mosalut.asia" 
+            class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition" required>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">收件人 (To)</label>
+          <input type="email" id="sendTo" placeholder="目标邮箱地址，如 recipient@gmail.com" 
+            class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 transition" required>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-500 mb-1">主题 (Subject)</label>
+          <input type="text" id="sendSubject" placeholder="邮件主题" 
+            class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 transition" required>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="block text-xs font-medium text-slate-500">正文内容 (支持纯文本或 HTML)</label>
+            <span class="text-[11px] text-slate-400">支持 HTML 标签</span>
+          </div>
+          <textarea id="sendContent" rows="7" placeholder="在此输入要发送的邮件内容..." 
+            class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 transition resize-none" required></textarea>
+        </div>
+
+        <div id="sendFeedback" class="text-xs p-2.5 rounded-lg hidden"></div>
+
+        <div class="pt-2 flex items-center justify-end space-x-2">
+          <button type="button" onclick="closeComposeModal()" class="px-4 py-2 text-xs text-slate-600 hover:bg-slate-100 rounded-lg transition">取消</button>
+          <button type="submit" id="sendBtnSubmit" class="inline-flex items-center space-x-1.5 px-5 py-2 text-xs font-medium text-white bg-sky-600 hover:bg-sky-700 active:bg-sky-800 rounded-lg shadow-sm transition">
+            <i class="fa-solid fa-paper-plane" id="sendIcon"></i>
+            <span id="sendBtnText">发送邮件</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- 密码认证对话框 -->
   <div id="authModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
@@ -251,21 +319,6 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       }
     }
 
-    async function sendMockEmail() {
-      try {
-        const res = await fetchWithAuth('/api/mock-test', { method: 'POST' });
-        if (res.ok) {
-          const data = await res.json();
-          await loadEmails(1);
-          if (data.email && data.email.id) {
-            selectEmail(data.email.id);
-          }
-        }
-      } catch (err) {
-        alert('生成测试邮件失败：' + err.message);
-      }
-    }
-
     // 格式化时间
     function formatTime(timestamp) {
       if (!timestamp) return '';
@@ -330,7 +383,7 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
           <div class="p-12 text-center text-slate-400 text-xs">
             <i class="fa-regular fa-folder-open text-2xl mb-2 text-slate-300"></i>
             <p>暂无收到的邮件</p>
-            <p class="text-[11px] text-slate-400 mt-1">发往绑定的域名邮箱即可在此实时查看</p>
+            <p class="text-[11px] text-slate-400 mt-1">发往 *@mosalut.asia 的邮件将实时出现在这里</p>
           </div>\`;
         return;
       }
@@ -343,17 +396,22 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
 
         return \`
           <div onclick="selectEmail('\${email.id}')" 
-            class="p-3.5 cursor-pointer transition select-none \${isSelected ? 'bg-sky-50 border-l-4 border-sky-600' : 'hover:bg-slate-50 border-l-4 border-transparent'}">
+            class="group p-3.5 cursor-pointer transition select-none relative \${isSelected ? 'bg-sky-50 border-l-4 border-sky-600' : 'hover:bg-slate-50 border-l-4 border-transparent'}">
             <div class="flex items-center justify-between text-xs mb-1">
-              <span class="font-semibold text-slate-900 truncate max-w-[220px]">\${sender}</span>
+              <span class="font-semibold text-slate-900 truncate max-w-[210px]">\${sender}</span>
               <span class="text-[11px] text-slate-400 shrink-0">\${timeStr}</span>
             </div>
             <div class="text-xs font-medium text-slate-800 truncate mb-1">\${subject}</div>
             <div class="flex items-center justify-between text-[11px] text-slate-400">
-              <span class="truncate max-w-[200px]">至: \${escapeHtml(email.to_address)}</span>
+              <span class="truncate max-w-[190px]">至: \${escapeHtml(email.to_address)}</span>
               <div class="flex items-center space-x-1 shrink-0">
                 \${email.has_attachments ? '<span class="text-amber-500" title="含附件"><i class="fa-solid fa-paperclip"></i></span>' : ''}
                 \${!email.is_read ? '<span class="w-2 h-2 rounded-full bg-sky-500 inline-block" title="未读"></span>' : ''}
+                
+                <!-- 悬停快捷删除图标 -->
+                <button onclick="event.stopPropagation(); deleteEmailById('\${email.id}')" class="opacity-0 group-hover:opacity-100 hover:text-red-600 p-1 rounded transition text-slate-400" title="删除此邮件">
+                  <i class="fa-regular fa-trash-can text-xs"></i>
+                </button>
               </div>
             </div>
           </div>
@@ -363,11 +421,9 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
 
     async function selectEmail(id) {
       currentEmailId = id;
-      // 移动端切换界面
       document.getElementById('sidebar').classList.add('hidden', 'md:flex');
       document.getElementById('detailPanel').classList.remove('hidden');
 
-      // 更新列表选中样式
       loadEmails();
 
       try {
@@ -416,7 +472,6 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
         attachBar.classList.add('hidden');
       }
 
-      // 默认展示 HTML 视图（若有），否则纯文本
       if (email.html_content) {
         switchTab('html');
       } else {
@@ -451,23 +506,117 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       }
     }
 
+    // 删除当前选中的邮件
     async function deleteCurrentEmail() {
       if (!currentEmailId) return;
-      if (!confirm('确定要删除此邮件吗？')) return;
+      await deleteEmailById(currentEmailId);
+    }
+
+    // 删除指定 ID 的邮件
+    async function deleteEmailById(id) {
+      if (!confirm('确定要删除这封邮件吗？')) return;
 
       try {
-        const res = await fetchWithAuth('/api/emails/' + currentEmailId, { method: 'DELETE' });
+        const res = await fetchWithAuth('/api/emails/' + id, { method: 'DELETE' });
         if (res.ok) {
-          currentEmailId = null;
-          currentEmailData = null;
-          document.getElementById('emailContent').classList.add('hidden');
-          document.getElementById('emptyDetail').classList.remove('hidden');
-          loadEmails();
+          if (currentEmailId === id) {
+            currentEmailId = null;
+            currentEmailData = null;
+            document.getElementById('emailContent').classList.add('hidden');
+            document.getElementById('emptyDetail').classList.remove('hidden');
+          }
+          await loadEmails();
         } else {
           alert('删除失败');
         }
       } catch (err) {
         alert('删除失败：' + err.message);
+      }
+    }
+
+    // 清空收件箱中的全部邮件
+    async function clearAllEmails() {
+      if (!confirm('警告：确定要清空收件箱中的全部邮件吗？此操作无法撤销！')) return;
+
+      try {
+        const res = await fetchWithAuth('/api/emails/clear-all', { method: 'POST' });
+        if (res.ok) {
+          currentEmailId = null;
+          currentEmailData = null;
+          document.getElementById('emailContent').classList.add('hidden');
+          document.getElementById('emptyDetail').classList.remove('hidden');
+          await loadEmails(1);
+          alert('收件箱已清空');
+        } else {
+          alert('清空失败');
+        }
+      } catch (err) {
+        alert('清空失败：' + err.message);
+      }
+    }
+
+    // ================= 写邮件与发送功能 =================
+    function openComposeModal() {
+      document.getElementById('composeModal').classList.remove('hidden');
+      const fromInput = document.getElementById('sendFrom');
+      if (!fromInput.value) {
+        fromInput.value = 'admin@mosalut.asia';
+      }
+      document.getElementById('sendTo').focus();
+    }
+
+    function closeComposeModal() {
+      document.getElementById('composeModal').classList.add('hidden');
+      document.getElementById('sendFeedback').className = 'text-xs p-2.5 rounded-lg hidden';
+    }
+
+    async function handleSendEmail(e) {
+      e.preventDefault();
+      const from = document.getElementById('sendFrom').value.trim();
+      const to = document.getElementById('sendTo').value.trim();
+      const subject = document.getElementById('sendSubject').value.trim();
+      const content = document.getElementById('sendContent').value.trim();
+
+      const btn = document.getElementById('sendBtnSubmit');
+      const btnText = document.getElementById('sendBtnText');
+      const icon = document.getElementById('sendIcon');
+      const feedback = document.getElementById('sendFeedback');
+
+      btn.disabled = true;
+      icon.className = 'fa-solid fa-circle-notch fa-spin';
+      btnText.innerText = '正在发送...';
+      feedback.className = 'text-xs p-2.5 rounded-lg hidden';
+
+      try {
+        const res = await fetchWithAuth('/api/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from, to, subject, content })
+        });
+
+        const data = await res.json();
+        if (res.ok && data.success) {
+          feedback.className = 'text-xs p-2.5 rounded-lg bg-green-50 text-green-700 border border-green-200 block';
+          feedback.innerHTML = '<i class="fa-solid fa-circle-check mr-1"></i> 邮件已成功发出！';
+          setTimeout(() => {
+            closeComposeModal();
+            // 重置表单
+            document.getElementById('sendTo').value = '';
+            document.getElementById('sendSubject').value = '';
+            document.getElementById('sendContent').value = '';
+            loadEmails(1);
+          }, 1200);
+        } else {
+          feedback.className = 'text-xs p-2.5 rounded-lg bg-red-50 text-red-700 border border-red-200 block';
+          feedback.innerHTML = '<i class="fa-solid fa-circle-exclamation mr-1"></i> 发送失败：' + (data.error || '未知错误');
+        }
+      } catch (err) {
+        feedback.className = 'text-xs p-2.5 rounded-lg bg-red-50 text-red-700 border border-red-200 block';
+        feedback.innerHTML = '<i class="fa-solid fa-circle-exclamation mr-1"></i> 网络或请求错误：' + err.message;
+      } finally {
+        btn.disabled = false;
+        icon.className = 'fa-solid fa-paper-plane';
+        btnText.innerText = '发送邮件';
       }
     }
 
