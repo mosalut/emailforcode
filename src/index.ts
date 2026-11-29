@@ -239,31 +239,19 @@ export default {
         let sendSuccess = false;
         let lastError = '';
 
-        // 途径 A：Cloudflare 原生 Send Email 绑定
-        if (env.SEND_EMAIL) {
-          try {
-            const rawMime = buildMimeMessage(from, to, subject, content);
-            const emailMsg = new EmailMessage(from, to, rawMime);
-            await env.SEND_EMAIL.send(emailMsg);
-            sendSuccess = true;
-          } catch (err: any) {
-            console.error('[Cloudflare Send Email Error]', err);
-            lastError = err.message || 'Cloudflare Send Email 报错';
-          }
-        }
-
-        // 途径 B：Resend API 发件 (如果配置了 RESEND_API_KEY)
-        if (!sendSuccess && env.RESEND_API_KEY) {
+        // 优先策略 1：如果配置了 RESEND_API_KEY，使用 Resend 发件（支持全网任意邮箱，无白名单限制）
+        if (env.RESEND_API_KEY && env.RESEND_API_KEY.trim() !== '') {
           try {
             const isHtml = /<[a-z][\s\S]*>/i.test(content);
+            const fromDisplayName = from.includes('@') ? from.split('@')[0] : 'Admin';
             const resendRes = await fetch('https://api.resend.com/emails', {
               method: 'POST',
               headers: {
-                Authorization: `Bearer ${env.RESEND_API_KEY}`,
+                Authorization: `Bearer ${env.RESEND_API_KEY.trim()}`,
                 'Content-Type': 'application/json',
               },
               body: JSON.stringify({
-                from: `${from.split('@')[0]} <${from}>`,
+                from: `${fromDisplayName} <${from}>`,
                 to: [to],
                 subject,
                 [isHtml ? 'html' : 'text']: content,
@@ -276,11 +264,28 @@ export default {
               const resendData = (await resendRes.json().catch(() => null)) as any;
               console.error('[Resend Error]', resendData);
               const errMsg = resendData?.message || (typeof resendData === 'string' ? resendData : JSON.stringify(resendData));
-              lastError = 'Resend: ' + errMsg;
+              lastError = 'Resend 发信失败: ' + errMsg;
             }
           } catch (err: any) {
             console.error('[Resend Exception]', err);
             lastError = err.message || 'Resend 请求异常';
+          }
+        }
+
+        // 策略 2：如果未配置 Resend，尝试使用 Cloudflare 原生 Send Email 绑定
+        if (!sendSuccess && env.SEND_EMAIL) {
+          try {
+            const rawMime = buildMimeMessage(from, to, subject, content);
+            const emailMsg = new EmailMessage(from, to, rawMime);
+            await env.SEND_EMAIL.send(emailMsg);
+            sendSuccess = true;
+          } catch (err: any) {
+            console.error('[Cloudflare Send Email Error]', err);
+            if (err.message && err.message.includes('not a verified address')) {
+              lastError = 'Cloudflare 原生发件限制：目标地址未在 Cloudflare Email Routing 中验证。请在 Cloudflare Worker 的 Variables 中添加 RESEND_API_KEY 解锁全网任意邮箱发信。';
+            } else {
+              lastError = err.message || 'Cloudflare Send Email 报错';
+            }
           }
         }
 
