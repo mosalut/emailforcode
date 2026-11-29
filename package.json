@@ -1,0 +1,21 @@
+{
+  "name": "cf-email-web-worker",
+  "version": "1.0.0",
+  "description": "Cloudflare Email Routing receiver with Web UI and D1 storage",
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "cf-typegen": "wrangler types",
+    "db:init:local": "wrangler d1 execute email-db --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute email-db --remote --file=./schema.sql"
+  },
+  "dependencies": {
+    "postal-mime": "^2.3.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250224.0",
+    "typescript": "^5.7.3",
+    "wrangler": "^3.114.0"
+  }
+}

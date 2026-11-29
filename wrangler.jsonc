@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cf-email-web-receiver",
+  "main": "src/index.ts",
+  "compatibility_date": "2024-11-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "email-db",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+    }
+  ],
+  "vars": {
+    // 可选：如果设置了访问密码，访问 Web 页面或 API 时需要输入密码；留空则公开访问
+    "ACCESS_PASSWORD": "",
+    "SITE_TITLE": "Cloudflare Email Inbox"
+  }
+}
