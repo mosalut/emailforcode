@@ -199,8 +199,9 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       <form onsubmit="handleSendEmail(event)" class="flex-1 overflow-y-auto p-5 space-y-3.5">
         <div>
           <label class="block text-xs font-medium text-slate-500 mb-1">发件人 (From)</label>
-          <input type="text" id="sendFrom" placeholder="如 admin@mosalut.asia" 
+          <input type="text" id="sendFrom" placeholder="如 admin@mosalut.asia 或 onboarding@resend.dev" 
             class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 focus:bg-white transition" required>
+          <p class="text-[11px] text-slate-400 mt-1">💡 提示：若未在 Resend 绑定自定义域名，发件人请填 <span class="text-sky-600 underline cursor-pointer" onclick="document.getElementById('sendFrom').value='onboarding@resend.dev'">onboarding@resend.dev</span>；绑定后可直接用任意 @mosalut.asia 发件。</p>
         </div>
 
         <div>

@@ -268,9 +268,10 @@ export default {
             if (resendRes.ok) {
               sendSuccess = true;
             } else {
-              const resendErr = await resendRes.text();
-              console.error('[Resend Error]', resendErr);
-              lastError = 'Resend 发送错误: ' + resendErr;
+              const resendData = (await resendRes.json().catch(() => null)) as any;
+              console.error('[Resend Error]', resendData);
+              const errMsg = resendData?.message || (typeof resendData === 'string' ? resendData : JSON.stringify(resendData));
+              lastError = 'Resend: ' + errMsg;
             }
           } catch (err: any) {
             console.error('[Resend Exception]', err);
