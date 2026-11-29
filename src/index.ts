@@ -173,7 +173,7 @@ export default {
         message_id: '<test-' + Date.now() + '@mock.local>',
         from_address: 'support@service.com',
         from_name: 'Customer Support',
-        to_address: 'me@yourdomain.com',
+        to_address: 'test@mosalut.asia',
         subject: '欢迎使用 Cloudflare 邮件渲染服务 (测试邮件)',
         text_content: '您好！\n\n这是一封测试邮件，用于检验 Web 页面的渲染效果。\n\n当前无需数据库，直接常驻内存查看。',
         html_content: `
