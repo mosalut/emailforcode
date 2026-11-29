@@ -15,7 +15,6 @@
     // 基础默认值，各账号可在 Cloudflare 控制台后台的「Variables and Secrets」中直接覆盖
     "SITE_TITLE": "Cloudflare Email Inbox",
     "DEFAULT_FROM_DOMAIN": "",
-    "RESEND_API_KEY": "",
     "ACCESS_PASSWORD": ""
   }
 }
