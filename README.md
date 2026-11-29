@@ -28,54 +28,30 @@
 
 ---
 
-## 部署与配置步骤
+## 快速上手 (零数据库配置)
 
-### 第一步：创建 Cloudflare D1 数据库
+当前代码**已将数据库相关代码暂时注释**，采用轻量内存存储（保存最近 50 封邮件）：
+- **无需创建 D1 数据库**
+- **无需执行 SQL 建表语句**
+- **开着网页即可实时接收、解析并渲染邮件内容**
 
-在项目根目录下通过 Wrangler 命令行（或在 Cloudflare 控制台 > Storage & Databases > D1）创建数据库：
-
-```bash
-npx wrangler d1 create email-db
-```
-
-执行后终端会输出类似如下信息：
-```text
-database_name = "email-db"
-database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-```
-
-将获得的 `database_id` 填入 `wrangler.jsonc`：
-```jsonc
-"d1_databases": [
-  {
-    "binding": "DB",
-    "database_name": "email-db",
-    "database_id": "填入你的database_id"
-  }
-]
-```
-
-并在远程 Cloudflare D1 中初始化数据表：
-```bash
-npx wrangler d1 execute email-db --remote --file=./schema.sql
-```
+> 💡 如果后续需要永久存储历史邮件，只需将 `wrangler.jsonc` 与 `src/index.ts` 中的数据库注释块解开即可。
 
 ---
 
-### 第二步：推送代码至 GitHub 仓库（master 分支）
+## 部署与配置步骤
 
-1. 在 GitHub 上新建一个空仓库（例如 `cf-email-web-receiver`）。
-2. 在本地执行推送：
+### 第一步：推送到 GitHub 仓库（master 分支）
+
+在当前目录下执行（将 `<你的仓库名>` 替换为实际名称）：
 ```bash
-git add .
-git commit -m "feat: initial commit for email receiver and web ui"
-git remote add origin https://github.com/你的用户名/你的仓库名.git
+git remote add origin git@github-acc1:mosalut/<你的仓库名>.git
 git push -u origin master
 ```
 
 ---
 
-### 第三步：配置 GitHub Actions 自动部署
+### 第二步：配置 GitHub Actions 自动部署
 
 若使用 GitHub Actions 自动构建与部署，需在 GitHub 仓库中设置两个 Secret：
 
