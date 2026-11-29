@@ -6,18 +6,14 @@
   "compatibility_flags": [
     "nodejs_compat"
   ],
-  /*
-  // 数据库相关配置（暂时注释，无需创建与绑定 D1 即可直接部署使用）
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "email-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+      "database_id": "41043973-3954-425c-8c1e-dbb59f03a8b7"
     }
   ],
-  */
   "vars": {
-    // 可选：如果设置了访问密码，访问 Web 页面或 API 时需要输入密码；留空则公开访问
     "ACCESS_PASSWORD": "",
     "SITE_TITLE": "Cloudflare Email Inbox"
   }

@@ -2,8 +2,7 @@ import PostalMime from 'postal-mime';
 import { getHtml } from './ui';
 
 export interface Env {
-  // 数据库已按需暂时注释，后续需要时解开注释并配置 wrangler.jsonc 即可
-  DB?: D1Database;
+  DB: D1Database;
   ACCESS_PASSWORD?: string;
   SITE_TITLE?: string;
 }
@@ -14,31 +13,10 @@ export interface AttachmentMeta {
   size: number;
 }
 
-export interface EmailRecord {
-  id: string;
-  message_id: string;
-  from_address: string;
-  from_name: string;
-  to_address: string;
-  subject: string;
-  text_content: string;
-  html_content: string;
-  raw_size: number;
-  has_attachments: number;
-  attachments_json: string;
-  is_read: number;
-  created_at: number;
-}
-
-/**
- * 内存暂存区（无需数据库，开着页面即收即显）
- * 保存最近 50 封接收到的邮件
- */
-const inMemoryEmails: EmailRecord[] = [];
-
 export default {
   /**
    * Cloudflare Email Routing 接收处理器
+   * 收到邮件时，解析后直接持久化写入 D1 数据库
    */
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
     try {
@@ -81,47 +59,29 @@ export default {
       const attachmentsJson = JSON.stringify(attachments);
       const createdAt = parsed.date ? new Date(parsed.date).getTime() : Date.now();
 
-      const newRecord: EmailRecord = {
+      // 4. 持久化存入 Cloudflare D1 数据库
+      await env.DB.prepare(`
+        INSERT INTO emails (
+          id, message_id, from_address, from_name, to_address,
+          subject, text_content, html_content, raw_size,
+          has_attachments, attachments_json, is_read, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+      `).bind(
         id,
-        message_id: messageId,
-        from_address: fromAddress,
-        from_name: fromName,
-        to_address: toAddress,
+        messageId,
+        fromAddress,
+        fromName,
+        toAddress,
         subject,
-        text_content: textContent,
-        html_content: htmlContent,
-        raw_size: rawSize,
-        has_attachments: hasAttachments,
-        attachments_json: attachmentsJson,
-        is_read: 0,
-        created_at: createdAt,
-      };
+        textContent,
+        htmlContent,
+        rawSize,
+        hasAttachments,
+        attachmentsJson,
+        createdAt
+      ).run();
 
-      // 存入内存列表头部
-      inMemoryEmails.unshift(newRecord);
-      if (inMemoryEmails.length > 50) {
-        inMemoryEmails.pop();
-      }
-
-      /*
-      // ================== 数据库持久化代码（已按需暂时注释） ==================
-      if (env.DB) {
-        await env.DB.prepare(`
-          INSERT INTO emails (
-            id, message_id, from_address, from_name, to_address,
-            subject, text_content, html_content, raw_size,
-            has_attachments, attachments_json, is_read, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-        `).bind(
-          id, messageId, fromAddress, fromName, toAddress,
-          subject, textContent, htmlContent, rawSize,
-          hasAttachments, attachmentsJson, createdAt
-        ).run();
-      }
-      // ====================================================================
-      */
-
-      console.log(`[Email Received] id=${id}, from=${fromAddress}, to=${toAddress}, subject=${subject}`);
+      console.log(`[Email Received & Saved to D1] id=${id}, from=${fromAddress}, to=${toAddress}, subject=${subject}`);
     } catch (err) {
       console.error('[Email Processing Error]', err);
     }
@@ -164,46 +124,49 @@ export default {
       return jsonResponse({ status: 'ok' });
     }
 
-    // 3. 模拟测试邮件 API (方便无需实际发信即可在 Web 预览渲染)
+    // 3. 模拟测试邮件 API (写入 D1)
     if (pathname === '/api/mock-test' && request.method === 'POST') {
       if (!checkAuth()) return jsonResponse({ error: 'Unauthorized' }, 401);
 
-      const testEmail: EmailRecord = {
-        id: crypto.randomUUID(),
-        message_id: '<test-' + Date.now() + '@mock.local>',
-        from_address: 'support@service.com',
-        from_name: 'Customer Support',
-        to_address: 'test@mosalut.asia',
-        subject: '欢迎使用 Cloudflare 邮件渲染服务 (测试邮件)',
-        text_content: '您好！\n\n这是一封测试邮件，用于检验 Web 页面的渲染效果。\n\n当前无需数据库，直接常驻内存查看。',
-        html_content: `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-            <div style="text-align: center; margin-bottom: 24px;">
-              <span style="display: inline-block; padding: 8px 16px; background: #0284c7; color: white; border-radius: 9999px; font-size: 14px; font-weight: 600;">Cloudflare Email Receiver</span>
-            </div>
-            <h2 style="color: #0f172a; margin-top: 0;">🎉 邮件渲染测试成功！</h2>
-            <p style="color: #475569; line-height: 1.6;">
-              你好！当 Cloudflare Email Routing 收到发往你域名的邮件时，会直接触发 Worker 并将内容推送到此页面。
-            </p>
-            <div style="background: #f8fafc; border-left: 4px solid #0284c7; padding: 12px 16px; margin: 20px 0; border-radius: 4px;">
-              <p style="margin: 0; color: #334155; font-size: 14px;">
-                💡 <strong>提示：</strong> 目前数据库代码已全部注释，免去配置 D1 的步骤。邮件将临时保存在 Worker 内存中，开着页面即可随时查看与渲染！
-              </p>
-            </div>
-            <p style="color: #94a3b8; font-size: 12px; margin-top: 32px; border-top: 1px solid #f1f5f9; padding-top: 16px;">
-              来自 Cloudflare Worker 接收器 · 时间：${new Date().toLocaleString('zh-CN')}
+      const id = crypto.randomUUID();
+      const createdAt = Date.now();
+      const subject = '欢迎使用 Cloudflare 邮件渲染服务 (测试邮件)';
+      const fromAddress = 'support@service.com';
+      const fromName = 'Customer Support';
+      const toAddress = 'test@mosalut.asia';
+      const textContent = '您好！\n\n这是一封测试邮件，已成功写入 D1 数据库！';
+      const htmlContent = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
+          <div style="text-align: center; margin-bottom: 24px;">
+            <span style="display: inline-block; padding: 8px 16px; background: #0284c7; color: white; border-radius: 9999px; font-size: 14px; font-weight: 600;">Cloudflare Email + D1</span>
+          </div>
+          <h2 style="color: #0f172a; margin-top: 0;">🎉 D1 数据库邮件测试成功！</h2>
+          <p style="color: #475569; line-height: 1.6;">
+            你好！发往 <strong>*@mosalut.asia</strong> 的邮件会由 Cloudflare Email Routing 接收并保存至 D1 数据库。
+          </p>
+          <div style="background: #f0fdf4; border-left: 4px solid #22c55e; padding: 12px 16px; margin: 20px 0; border-radius: 4px;">
+            <p style="margin: 0; color: #166534; font-size: 14px;">
+              ✅ <strong>状态：</strong> D1 数据库已正式连接，无论何时刷新页面，邮件都会完整持久化保存！
             </p>
           </div>
-        `,
-        raw_size: 1420,
-        has_attachments: 0,
-        attachments_json: '[]',
-        is_read: 0,
-        created_at: Date.now(),
-      };
+          <p style="color: #94a3b8; font-size: 12px; margin-top: 32px; border-top: 1px solid #f1f5f9; padding-top: 16px;">
+            时间：${new Date().toLocaleString('zh-CN')}
+          </p>
+        </div>
+      `;
 
-      inMemoryEmails.unshift(testEmail);
-      return jsonResponse({ success: true, email: testEmail });
+      await env.DB.prepare(`
+        INSERT INTO emails (
+          id, message_id, from_address, from_name, to_address,
+          subject, text_content, html_content, raw_size,
+          has_attachments, attachments_json, is_read, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+      `).bind(
+        id, '<test-' + createdAt + '@mock.local>', fromAddress, fromName, toAddress,
+        subject, textContent, htmlContent, 1420, 0, '[]', createdAt
+      ).run();
+
+      return jsonResponse({ success: true, email: { id, subject, from_address: fromAddress, to_address: toAddress, created_at: createdAt } });
     }
 
     // 后续 API 鉴权
@@ -211,98 +174,72 @@ export default {
       return jsonResponse({ error: 'Unauthorized' }, 401);
     }
 
-    // 4. API: 邮件列表 (从内存读取)
+    // 4. API: 邮件列表 (从 D1 查询)
     if (pathname === '/api/emails' && request.method === 'GET') {
       const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
       const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get('limit') || '20', 10)));
-      const search = (url.searchParams.get('q') || '').trim().toLowerCase();
-
-      /*
-      // ================== 数据库查询代码（已按需暂时注释） ==================
-      if (env.DB) {
-        ...
-      }
-      // ====================================================================
-      */
-
-      // 从内存中检索并过滤
-      let filtered = inMemoryEmails;
-      if (search) {
-        filtered = inMemoryEmails.filter(
-          (m) =>
-            m.subject.toLowerCase().includes(search) ||
-            m.from_address.toLowerCase().includes(search) ||
-            m.to_address.toLowerCase().includes(search)
-        );
-      }
-
-      const total = filtered.length;
       const offset = (page - 1) * limit;
-      const paged = filtered.slice(offset, offset + limit).map((m) => ({
-        id: m.id,
-        message_id: m.message_id,
-        from_address: m.from_address,
-        from_name: m.from_name,
-        to_address: m.to_address,
-        subject: m.subject,
-        raw_size: m.raw_size,
-        has_attachments: m.has_attachments,
-        is_read: m.is_read,
-        created_at: m.created_at,
-      }));
+      const search = (url.searchParams.get('q') || '').trim();
+
+      let countSql = 'SELECT COUNT(*) as total FROM emails';
+      let selectSql = `
+        SELECT id, message_id, from_address, from_name, to_address,
+               subject, raw_size, has_attachments, is_read, created_at
+        FROM emails
+      `;
+      const params: any[] = [];
+
+      if (search) {
+        const whereClause = ' WHERE subject LIKE ? OR from_address LIKE ? OR to_address LIKE ?';
+        const likeStr = `%${search}%`;
+        countSql += whereClause;
+        selectSql += whereClause;
+        params.push(likeStr, likeStr, likeStr);
+      }
+
+      selectSql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+
+      const totalResult = await env.DB.prepare(countSql).bind(...params).first<{ total: number }>();
+      const total = totalResult?.total || 0;
+
+      const listParams = [...params, limit, offset];
+      const emailsResult = await env.DB.prepare(selectSql).bind(...listParams).all();
 
       return jsonResponse({
         page,
         limit,
         total,
         totalPages: Math.ceil(total / limit) || 1,
-        emails: paged,
+        emails: emailsResult.results,
       });
     }
 
-    // 5. API: 邮件详情查询 (GET /api/emails/:id)
+    // 5. API: 邮件详情查询 (从 D1 获取)
     const emailDetailMatch = pathname.match(/^\/api\/emails\/([a-zA-Z0-9_-]+)$/);
     if (emailDetailMatch && request.method === 'GET') {
       const emailId = emailDetailMatch[1];
+      const email = await env.DB.prepare(`
+        SELECT * FROM emails WHERE id = ?
+      `).bind(emailId).first();
 
-      /*
-      // ================== 数据库查询代码（已按需暂时注释） ==================
-      if (env.DB) {
-        const email = await env.DB.prepare('SELECT * FROM emails WHERE id = ?').bind(emailId).first();
-        ...
-      }
-      // ====================================================================
-      */
-
-      const email = inMemoryEmails.find((m) => m.id === emailId);
       if (!email) {
         return jsonResponse({ error: 'Email not found' }, 404);
       }
 
-      email.is_read = 1;
+      ctx.waitUntil(
+        env.DB.prepare('UPDATE emails SET is_read = 1 WHERE id = ?').bind(emailId).run()
+      );
+
       return jsonResponse(email);
     }
 
-    // 6. API: 删除邮件 (DELETE /api/emails/:id)
+    // 6. API: 删除邮件 (从 D1 删除)
     if (emailDetailMatch && request.method === 'DELETE') {
       const emailId = emailDetailMatch[1];
-
-      /*
-      // ================== 数据库删除代码（已按需暂时注释） ==================
-      if (env.DB) {
-        await env.DB.prepare('DELETE FROM emails WHERE id = ?').bind(emailId).run();
-      }
-      // ====================================================================
-      */
-
-      const index = inMemoryEmails.findIndex((m) => m.id === emailId);
-      if (index !== -1) {
-        inMemoryEmails.splice(index, 1);
-      }
+      await env.DB.prepare('DELETE FROM emails WHERE id = ?').bind(emailId).run();
       return jsonResponse({ success: true, deletedId: emailId });
     }
 
-    // 404
     return jsonResponse({ error: 'Not Found' }, 404);
   },
 };
