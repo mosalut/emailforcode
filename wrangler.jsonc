@@ -6,15 +6,5 @@
   "compatibility_flags": [
     "nodejs_compat"
   ],
-  "send_email": [
-    {
-      "name": "SEND_EMAIL"
-    }
-  ],
-  "vars": {
-    // 基础默认值，各账号可在 Cloudflare 控制台后台的「Variables and Secrets」中直接覆盖
-    "SITE_TITLE": "Cloudflare Email Inbox",
-    "DEFAULT_FROM_DOMAIN": "",
-    "ACCESS_PASSWORD": ""
-  }
+  "keep_vars": true
 }
