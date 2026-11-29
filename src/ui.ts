@@ -47,6 +47,10 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       </div>
     </div>
     <div class="flex items-center space-x-2">
+      <button onclick="sendMockEmail()" class="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 rounded-lg transition-colors border border-sky-200" title="无需真实发信即可测试 Web 渲染">
+        <i class="fa-solid fa-flask"></i>
+        <span>生成测试邮件</span>
+      </button>
       <button id="refreshBtn" onclick="loadEmails()" class="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors">
         <i class="fa-solid fa-rotate-right" id="refreshIcon"></i>
         <span>刷新</span>
@@ -244,6 +248,21 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
         }
       } catch (err) {
         document.getElementById('authErrorMsg').classList.remove('hidden');
+      }
+    }
+
+    async function sendMockEmail() {
+      try {
+        const res = await fetchWithAuth('/api/mock-test', { method: 'POST' });
+        if (res.ok) {
+          const data = await res.json();
+          await loadEmails(1);
+          if (data.email && data.email.id) {
+            selectEmail(data.email.id);
+          }
+        }
+      } catch (err) {
+        alert('生成测试邮件失败：' + err.message);
       }
     }
 
