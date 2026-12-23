@@ -172,8 +172,8 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
 
         <!-- 渲染容器 -->
         <div class="flex-1 min-h-0 relative bg-white">
-          <!-- HTML 渲染 iframe 沙箱：禁止脚本运行，完全保证安全性 -->
-          <iframe id="htmlFrame" sandbox="allow-popups allow-popups-to-escape-sandbox" class="w-full h-full border-0 bg-white"></iframe>
+          <!-- HTML 渲染 iframe 沙箱：禁止脚本运行，允许外链在新标签页安全打开 -->
+          <iframe id="htmlFrame" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" class="w-full h-full border-0 bg-white"></iframe>
           
           <!-- 纯文本视图 -->
           <div id="textFrame" class="hidden w-full h-full p-6 overflow-y-auto font-sans text-sm text-slate-800 whitespace-pre-wrap leading-relaxed select-text"></div>
@@ -481,6 +481,43 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       }
     }
 
+    function prepareEmailHtml(rawHtml) {
+      try {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(rawHtml, 'text/html');
+
+        // 确保存在 <base target="_blank">，所有链接默认在新标签页打开，避免在 iframe 内跳转触发拦截
+        const existingBases = doc.querySelectorAll('base');
+        if (existingBases.length > 0) {
+          existingBases.forEach(b => b.setAttribute('target', '_blank'));
+        } else {
+          const base = doc.createElement('base');
+          base.setAttribute('target', '_blank');
+          doc.head.prepend(base);
+        }
+
+        // 不向外部链接透传当前页面 Referer
+        if (!doc.querySelector('meta[name="referrer"]')) {
+          const meta = doc.createElement('meta');
+          meta.setAttribute('name', 'referrer');
+          meta.setAttribute('content', 'no-referrer');
+          doc.head.prepend(meta);
+        }
+
+        // 强制所有外链在新标签页打开，完全脱离 iframe 沙箱与原页面上下文
+        doc.querySelectorAll('a[href], area[href]').forEach(el => {
+          const href = (el.getAttribute('href') || '').trim();
+          if (!href || href.startsWith('#')) return;
+          el.setAttribute('target', '_blank');
+          el.setAttribute('rel', 'noopener noreferrer');
+        });
+
+        return '<!DOCTYPE html>\\n' + doc.documentElement.outerHTML;
+      } catch (e) {
+        return '<base target="_blank">' + rawHtml;
+      }
+    }
+
     function switchTab(type) {
       const htmlBtn = document.getElementById('tabHtmlBtn');
       const textBtn = document.getElementById('tabTextBtn');
@@ -494,7 +531,7 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
         textFrame.classList.add('hidden');
 
         if (currentEmailData && currentEmailData.html_content) {
-          htmlFrame.srcdoc = currentEmailData.html_content;
+          htmlFrame.srcdoc = prepareEmailHtml(currentEmailData.html_content);
         } else {
           htmlFrame.srcdoc = '<p style="font-family:sans-serif;color:#64748b;padding:24px;text-align:center;">此邮件无 HTML 格式内容，请切换至纯文本视图。</p>';
         }
