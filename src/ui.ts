@@ -222,8 +222,23 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
             <label class="block text-xs font-medium text-slate-500">正文内容 (支持纯文本或 HTML)</label>
             <span class="text-[11px] text-slate-400">支持 HTML 标签</span>
           </div>
-          <textarea id="sendContent" rows="7" placeholder="在此输入要发送的邮件内容..." 
-            class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 transition resize-none" required></textarea>
+          <textarea id="sendContent" rows="6" placeholder="在此输入要发送的邮件内容..." 
+            class="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500 transition resize-none"></textarea>
+        </div>
+
+        <!-- 附件上传区 -->
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-medium text-slate-500">附件 (可选，总大小 ≤ 12 MB)</label>
+            <span id="composeAttachmentSummary" class="text-[11px] text-slate-400">未选择附件</span>
+          </div>
+          <input type="file" id="sendAttachmentsInput" multiple class="hidden" onchange="handleComposeFiles(event)">
+          <button type="button" onclick="document.getElementById('sendAttachmentsInput').click()"
+            class="inline-flex items-center space-x-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg border border-slate-200 transition">
+            <i class="fa-solid fa-paperclip text-slate-500"></i>
+            <span>添加附件</span>
+          </button>
+          <div id="composeAttachmentList" class="mt-2 flex flex-wrap gap-1.5"></div>
         </div>
 
         <div id="sendFeedback" class="text-xs p-2.5 rounded-lg hidden"></div>
@@ -449,30 +464,8 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       document.getElementById('viewDate').innerText = new Date(email.created_at).toLocaleString('zh-CN');
       document.getElementById('viewSize').innerText = formatBytes(email.raw_size);
 
-      // 处理附件展示
-      const attachBar = document.getElementById('attachmentsBar');
-      const attachList = document.getElementById('attachmentList');
-      attachList.innerHTML = '';
-      if (email.attachments_json) {
-        try {
-          const files = JSON.parse(email.attachments_json);
-          if (files && files.length > 0) {
-            attachBar.classList.remove('hidden');
-            files.forEach(f => {
-              const el = document.createElement('span');
-              el.className = 'inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-slate-100 text-slate-700 text-xs border border-slate-200';
-              el.innerHTML = \`<i class="fa-solid fa-file text-slate-400"></i><span>\${escapeHtml(f.filename || '未命名附件')}</span><span class="text-slate-400 text-[10px]">(\${formatBytes(f.size)})</span>\`;
-              attachList.appendChild(el);
-            });
-          } else {
-            attachBar.classList.add('hidden');
-          }
-        } catch(e) {
-          attachBar.classList.add('hidden');
-        }
-      } else {
-        attachBar.classList.add('hidden');
-      }
+      // 处理附件展示（支持直接下载、剩余天数提示、过期状态标识）
+      renderAttachmentBar(email);
 
       if (email.html_content) {
         switchTab('html');
@@ -481,7 +474,151 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       }
     }
 
-    function prepareEmailHtml(rawHtml) {
+    function getNormalizedAttachments(email) {
+      if (Array.isArray(email.attachments)) {
+        return email.attachments;
+      }
+      if (email.attachments_json) {
+        try {
+          const parsed = JSON.parse(email.attachments_json);
+          if (Array.isArray(parsed)) {
+            return parsed.map((f, idx) => ({
+              index: idx,
+              filename: f.filename || '未命名附件',
+              mimeType: f.mimeType || 'application/octet-stream',
+              size: f.size || 0,
+              provider: f.provider || 'none',
+              contentId: f.contentId || null,
+              disposition: f.disposition || 'attachment',
+              downloadable: Boolean((f.provider === 'pixeldrain' && f.id) || (f.provider === 'imgbb' && f.url)),
+              expired: Boolean(f.expired),
+              remainingDays: typeof f.remainingDays === 'number' ? f.remainingDays : null,
+              inlineUrl: null
+            }));
+          }
+        } catch (e) {
+          return [];
+        }
+      }
+      return [];
+    }
+
+    function renderAttachmentBar(email) {
+      const attachBar = document.getElementById('attachmentsBar');
+      const attachList = document.getElementById('attachmentList');
+      attachList.innerHTML = '';
+
+      const allFiles = getNormalizedAttachments(email);
+      const htmlStr = email.html_content || '';
+      // 隐藏已在正文通过 cid: 正常嵌入渲染的内嵌图片，其余附件全部展示
+      const visibleFiles = allFiles.filter(f => {
+        if (f.disposition === 'inline' && f.contentId && !f.expired && htmlStr.includes('cid:' + f.contentId)) {
+          return false;
+        }
+        return true;
+      });
+
+      if (visibleFiles.length === 0) {
+        attachBar.classList.add('hidden');
+        return;
+      }
+
+      attachBar.classList.remove('hidden');
+      visibleFiles.forEach(f => {
+        const isImage = (f.mimeType || '').startsWith('image/');
+        const fileIcon = isImage ? 'fa-regular fa-image' : 'fa-solid fa-file-arrow-down';
+
+        if (f.expired) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-xs border border-slate-200 cursor-not-allowed';
+          btn.onclick = () => alert('附件「' + (f.filename || '未命名附件') + '」已过期并被清理，无法下载。');
+          btn.innerHTML = '<i class="fa-regular fa-clock text-red-400"></i>' +
+            '<span class="line-through">' + escapeHtml(f.filename || '未命名附件') + '</span>' +
+            '<span class="text-[10px]">(' + formatBytes(f.size) + ')</span>' +
+            '<span class="px-1.5 py-0.5 rounded bg-red-50 text-red-500 text-[10px] font-medium border border-red-100">已过期</span>';
+          attachList.appendChild(btn);
+          return;
+        }
+
+        if (f.downloadable) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-sky-50 text-slate-700 hover:text-sky-700 text-xs border border-slate-200 hover:border-sky-300 transition cursor-pointer';
+          btn.title = '点击直接下载';
+          btn.onclick = () => downloadAttachment(email.id, f.index, f.filename || 'attachment', btn, f);
+
+          let retentionBadge = '';
+          if (f.provider === 'pixeldrain' && typeof f.remainingDays === 'number') {
+            const badgeColor = f.remainingDays <= 7
+              ? 'bg-amber-50 text-amber-700 border-amber-200'
+              : 'bg-slate-100 text-slate-500 border-slate-200';
+            retentionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] border ' + badgeColor + '">剩 ' + f.remainingDays + ' 天</span>';
+          } else if (f.provider === 'imgbb') {
+            retentionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] bg-emerald-50 text-emerald-600 border border-emerald-200">永久</span>';
+          }
+
+          btn.innerHTML = '<i class="' + fileIcon + ' text-sky-500 att-icon"></i>' +
+            '<span class="font-medium">' + escapeHtml(f.filename || '未命名附件') + '</span>' +
+            '<span class="text-slate-400 text-[10px]">(' + formatBytes(f.size) + ')</span>' +
+            retentionBadge;
+          attachList.appendChild(btn);
+          return;
+        }
+
+        // 历史旧邮件或未配置外部存储时的只读展示
+        const span = document.createElement('span');
+        span.className = 'inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-xs border border-slate-200';
+        span.innerHTML = '<i class="fa-solid fa-file text-slate-400"></i>' +
+          '<span>' + escapeHtml(f.filename || '未命名附件') + '</span>' +
+          '<span class="text-slate-400 text-[10px]">(' + formatBytes(f.size) + ')</span>' +
+          '<span class="text-slate-400 text-[10px]">· 未保存</span>';
+        attachList.appendChild(span);
+      });
+    }
+
+    async function downloadAttachment(emailId, index, filename, btnEl, attObj) {
+      if (btnEl.dataset.downloading === '1') return;
+      btnEl.dataset.downloading = '1';
+      const iconEl = btnEl.querySelector('.att-icon');
+      const prevIconClass = iconEl ? iconEl.className : '';
+      if (iconEl) iconEl.className = 'fa-solid fa-circle-notch fa-spin text-sky-500 att-icon';
+
+      try {
+        const res = await fetchWithAuth('/api/attachments/' + encodeURIComponent(emailId) + '/' + index);
+        if (res.status === 410) {
+          attObj.expired = true;
+          attObj.remainingDays = 0;
+          if (currentEmailData) renderAttachmentBar(currentEmailData);
+          alert('附件「' + filename + '」已过期并被清理，无法下载。');
+          return;
+        }
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          alert('下载失败：' + (errData.error || ('HTTP ' + res.status)));
+          return;
+        }
+
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
+      } catch (err) {
+        if (err.message !== 'Unauthorized') {
+          alert('下载附件出错：' + err.message);
+        }
+      } finally {
+        btnEl.dataset.downloading = '0';
+        if (iconEl && prevIconClass) iconEl.className = prevIconClass;
+      }
+    }
+
+    function prepareEmailHtml(rawHtml, email) {
       try {
         const parser = new DOMParser();
         const doc = parser.parseFromString(rawHtml, 'text/html');
@@ -502,6 +639,39 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
           meta.setAttribute('name', 'referrer');
           meta.setAttribute('content', 'no-referrer');
           doc.head.prepend(meta);
+        }
+
+        // 解析并替换邮件正文中的 cid: 内嵌图片（ImgBB 直链或本服务代理，不跳转第三方页）
+        const attachments = email ? getNormalizedAttachments(email) : [];
+        if (attachments.length > 0) {
+          const cidMap = new Map();
+          attachments.forEach(att => {
+            if (att.contentId) {
+              cidMap.set(att.contentId.toLowerCase(), att);
+            }
+          });
+
+          const token = getAuthToken();
+          doc.querySelectorAll('img[src]').forEach(img => {
+            const src = (img.getAttribute('src') || '').trim();
+            if (!src.toLowerCase().startsWith('cid:')) return;
+            const cid = src.slice(4).replace(/^<|>$/g, '').toLowerCase();
+            const matched = cidMap.get(cid);
+            if (!matched) return;
+
+            if (matched.expired) {
+              const badge = doc.createElement('span');
+              badge.setAttribute('style', 'display:inline-block;padding:4px 8px;border-radius:6px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-size:12px;font-family:sans-serif;');
+              badge.textContent = '[内嵌图片已过期: ' + (matched.filename || 'image') + ']';
+              img.replaceWith(badge);
+            } else if (matched.inlineUrl) {
+              let finalUrl = matched.inlineUrl;
+              if (finalUrl.startsWith('/api/') && REQUIRES_AUTH && token) {
+                finalUrl += (finalUrl.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token);
+              }
+              img.setAttribute('src', finalUrl);
+            }
+          });
         }
 
         // 强制所有外链在新标签页打开，完全脱离 iframe 沙箱与原页面上下文
@@ -531,7 +701,7 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
         textFrame.classList.add('hidden');
 
         if (currentEmailData && currentEmailData.html_content) {
-          htmlFrame.srcdoc = prepareEmailHtml(currentEmailData.html_content);
+          htmlFrame.srcdoc = prepareEmailHtml(currentEmailData.html_content, currentEmailData);
         } else {
           htmlFrame.srcdoc = '<p style="font-family:sans-serif;color:#64748b;padding:24px;text-align:center;">此邮件无 HTML 格式内容，请切换至纯文本视图。</p>';
         }
@@ -595,6 +765,8 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
     }
 
     const DEFAULT_DOMAIN = "${defaultDomain}";
+    const MAX_COMPOSE_ATTACHMENT_BYTES = 12 * 1024 * 1024;
+    let composeFiles = [];
 
     // ================= 写邮件与发送功能 =================
     function openComposeModal() {
@@ -603,12 +775,61 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       if (!fromInput.value && DEFAULT_DOMAIN) {
         fromInput.value = 'admin@' + DEFAULT_DOMAIN;
       }
+      renderComposeAttachments();
       document.getElementById('sendTo').focus();
     }
 
     function closeComposeModal() {
       document.getElementById('composeModal').classList.add('hidden');
       document.getElementById('sendFeedback').className = 'text-xs p-2.5 rounded-lg hidden';
+    }
+
+    function handleComposeFiles(e) {
+      const incoming = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (incoming.length === 0) return;
+
+      const currentTotal = composeFiles.reduce((sum, f) => sum + f.size, 0);
+      let addedBytes = 0;
+      for (const file of incoming) {
+        if (currentTotal + addedBytes + file.size > MAX_COMPOSE_ATTACHMENT_BYTES) {
+          alert('附件总大小不能超过 12 MB，已跳过：' + file.name);
+          continue;
+        }
+        composeFiles.push(file);
+        addedBytes += file.size;
+      }
+      renderComposeAttachments();
+    }
+
+    function removeComposeFile(idx) {
+      composeFiles.splice(idx, 1);
+      renderComposeAttachments();
+    }
+
+    function renderComposeAttachments() {
+      const listEl = document.getElementById('composeAttachmentList');
+      const summaryEl = document.getElementById('composeAttachmentSummary');
+      if (!listEl || !summaryEl) return;
+
+      listEl.innerHTML = '';
+      if (composeFiles.length === 0) {
+        summaryEl.innerText = '未选择附件';
+        return;
+      }
+
+      const totalSize = composeFiles.reduce((sum, f) => sum + f.size, 0);
+      summaryEl.innerText = '已选 ' + composeFiles.length + ' 个，共 ' + formatBytes(totalSize);
+
+      composeFiles.forEach((f, idx) => {
+        const chip = document.createElement('span');
+        chip.className = 'inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-800 text-xs border border-sky-200';
+        chip.innerHTML = '<i class="fa-solid fa-paperclip text-sky-500 text-[10px]"></i>' +
+          '<span class="max-w-[160px] truncate">' + escapeHtml(f.name) + '</span>' +
+          '<span class="text-sky-500 text-[10px]">(' + formatBytes(f.size) + ')</span>' +
+          '<button type="button" onclick="removeComposeFile(' + idx + ')" class="text-sky-400 hover:text-red-500 ml-0.5" title="移除"><i class="fa-solid fa-xmark"></i></button>';
+        listEl.appendChild(chip);
+      });
     }
 
     async function handleSendEmail(e) {
@@ -623,16 +844,28 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       const icon = document.getElementById('sendIcon');
       const feedback = document.getElementById('sendFeedback');
 
+      if (!content && composeFiles.length === 0) {
+        feedback.className = 'text-xs p-2.5 rounded-lg bg-red-50 text-red-700 border border-red-200 block';
+        feedback.innerHTML = '<i class="fa-solid fa-circle-exclamation mr-1"></i> 正文内容和附件不能同时为空';
+        return;
+      }
+
       btn.disabled = true;
       icon.className = 'fa-solid fa-circle-notch fa-spin';
-      btnText.innerText = '正在发送...';
+      btnText.innerText = composeFiles.length > 0 ? '正在上传并发送...' : '正在发送...';
       feedback.className = 'text-xs p-2.5 rounded-lg hidden';
 
       try {
+        const formData = new FormData();
+        formData.append('from', from);
+        formData.append('to', to);
+        formData.append('subject', subject);
+        formData.append('content', content);
+        composeFiles.forEach(file => formData.append('attachments', file, file.name));
+
         const res = await fetchWithAuth('/api/send', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ from, to, subject, content })
+          body: formData
         });
 
         const data = await res.json();
@@ -641,10 +874,12 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
           feedback.innerHTML = '<i class="fa-solid fa-circle-check mr-1"></i> 邮件已成功发出！';
           setTimeout(() => {
             closeComposeModal();
-            // 重置表单
+            // 重置表单与附件
             document.getElementById('sendTo').value = '';
             document.getElementById('sendSubject').value = '';
             document.getElementById('sendContent').value = '';
+            composeFiles = [];
+            renderComposeAttachments();
             loadEmails(1);
           }, 1200);
         } else {
