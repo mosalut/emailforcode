@@ -225,15 +225,31 @@ export async function fetchStoredAttachment(
   }
 
   if (att.provider === 'pixeldrain' && att.id) {
-    const res = await fetch(`https://pixeldrain.com/api/file/${encodeURIComponent(att.id)}`, {
+    const res = await fetch(`https://pixeldrain.com/api/file/${encodeURIComponent(att.id)}?download`, {
       method: 'GET',
-      headers: getPixeldrainAuthHeader(env.PIXELDRAIN_API_KEY),
+      headers: {
+        ...getPixeldrainAuthHeader(env.PIXELDRAIN_API_KEY),
+        Accept: '*/*',
+      },
     });
     if (res.status === 404 || res.status === 410) {
       return { status: 'expired' };
     }
     if (!res.ok) {
-      return { status: 'error', message: `拉取附件失败 (${res.status})` };
+      let detail = '';
+      try {
+        const text = await res.text();
+        try {
+          const parsed = JSON.parse(text) as { value?: string; message?: string };
+          detail = parsed.message || parsed.value || text.slice(0, 200);
+        } catch {
+          detail = text.slice(0, 200);
+        }
+      } catch {
+        detail = '';
+      }
+      console.error(`[Pixeldrain Download Error] id=${att.id}, status=${res.status}, detail=${detail}`);
+      return { status: 'error', message: `拉取附件失败 (${res.status})${detail ? ': ' + detail : ''}` };
     }
     return { status: 'ok', response: res };
   }
