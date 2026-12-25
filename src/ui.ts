@@ -493,7 +493,8 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
               downloadable: Boolean(f.provider === 'pixeldrain' && f.id),
               expired: Boolean(f.expired),
               remainingDays: typeof f.remainingDays === 'number' ? f.remainingDays : null,
-              inlineUrl: null
+              viewUrl: f.provider === 'pixeldrain' && f.id ? ('https://pixeldrain.com/u/' + encodeURIComponent(f.id)) : null,
+              directUrl: f.provider === 'pixeldrain' && f.id ? ('https://pixeldrain.com/api/file/' + encodeURIComponent(f.id) + '?download') : null
             }));
           }
         } catch (e) {
@@ -508,15 +509,7 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       const attachList = document.getElementById('attachmentList');
       attachList.innerHTML = '';
 
-      const allFiles = getNormalizedAttachments(email);
-      const htmlStr = email.html_content || '';
-      // 隐藏已在正文通过 cid: 正常嵌入渲染的内嵌图片，其余附件全部展示
-      const visibleFiles = allFiles.filter(f => {
-        if (f.disposition === 'inline' && f.contentId && !f.expired && htmlStr.includes('cid:' + f.contentId)) {
-          return false;
-        }
-        return true;
-      });
+      const visibleFiles = getNormalizedAttachments(email);
 
       if (visibleFiles.length === 0) {
         attachBar.classList.add('hidden');
@@ -541,12 +534,9 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
           return;
         }
 
-        if (f.downloadable) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-sky-50 text-slate-700 hover:text-sky-700 text-xs border border-slate-200 hover:border-sky-300 transition cursor-pointer';
-          btn.title = '点击直接下载';
-          btn.onclick = () => downloadAttachment(email.id, f.index, f.filename || 'attachment', btn, f);
+        if (f.downloadable && f.viewUrl) {
+          const group = document.createElement('div');
+          group.className = 'inline-flex items-stretch rounded-lg bg-slate-50 border border-slate-200 hover:border-sky-300 transition overflow-hidden text-xs';
 
           let retentionBadge = '';
           if (f.provider === 'pixeldrain' && typeof f.remainingDays === 'number') {
@@ -556,11 +546,30 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
             retentionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] border ' + badgeColor + '">剩 ' + f.remainingDays + ' 天</span>';
           }
 
-          btn.innerHTML = '<i class="' + fileIcon + ' text-sky-500 att-icon"></i>' +
+          const link = document.createElement('a');
+          link.href = f.viewUrl;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.title = '在新标签页打开预览与下载';
+          link.className = 'inline-flex items-center space-x-1.5 px-2.5 py-1 text-slate-700 hover:text-sky-700 hover:bg-sky-50 transition';
+          link.innerHTML = '<i class="' + fileIcon + ' text-sky-500"></i>' +
             '<span class="font-medium">' + escapeHtml(f.filename || '未命名附件') + '</span>' +
             '<span class="text-slate-400 text-[10px]">(' + formatBytes(f.size) + ')</span>' +
-            retentionBadge;
-          attachList.appendChild(btn);
+            retentionBadge +
+            '<i class="fa-solid fa-arrow-up-right-from-square text-[10px] text-slate-400"></i>';
+          group.appendChild(link);
+
+          if (f.directUrl) {
+            const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.title = '复制直链（可粘贴到地址栏或 curl 直接下载）';
+            copyBtn.className = 'px-2 py-1 border-l border-slate-200 text-slate-400 hover:text-sky-600 hover:bg-sky-50 transition';
+            copyBtn.innerHTML = '<i class="fa-regular fa-copy"></i>';
+            copyBtn.onclick = () => copyDirectUrl(f.directUrl, copyBtn);
+            group.appendChild(copyBtn);
+          }
+
+          attachList.appendChild(group);
           return;
         }
 
@@ -575,44 +584,25 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
       });
     }
 
-    async function downloadAttachment(emailId, index, filename, btnEl, attObj) {
-      if (btnEl.dataset.downloading === '1') return;
-      btnEl.dataset.downloading = '1';
-      const iconEl = btnEl.querySelector('.att-icon');
-      const prevIconClass = iconEl ? iconEl.className : '';
-      if (iconEl) iconEl.className = 'fa-solid fa-circle-notch fa-spin text-sky-500 att-icon';
-
+    async function copyDirectUrl(url, btnEl) {
       try {
-        const res = await fetchWithAuth('/api/attachments/' + encodeURIComponent(emailId) + '/' + index);
-        if (res.status === 410) {
-          attObj.expired = true;
-          attObj.remainingDays = 0;
-          if (currentEmailData) renderAttachmentBar(currentEmailData);
-          alert('附件「' + filename + '」已过期并被清理，无法下载。');
-          return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(url);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = url;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
         }
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          alert('下载失败：' + (errData.error || ('HTTP ' + res.status)));
-          return;
-        }
-
-        const blob = await res.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
+        const prev = btnEl.innerHTML;
+        btnEl.innerHTML = '<i class="fa-solid fa-check text-emerald-600"></i>';
+        setTimeout(() => { btnEl.innerHTML = prev; }, 1500);
       } catch (err) {
-        if (err.message !== 'Unauthorized') {
-          alert('下载附件出错：' + err.message);
-        }
-      } finally {
-        btnEl.dataset.downloading = '0';
-        if (iconEl && prevIconClass) iconEl.className = prevIconClass;
+        prompt('请手动复制直链（粘贴到新标签页地址栏即可下载）：', url);
       }
     }
 
@@ -662,12 +652,14 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
               badge.setAttribute('style', 'display:inline-block;padding:4px 8px;border-radius:6px;background:#fef2f2;color:#dc2626;border:1px solid #fecaca;font-size:12px;font-family:sans-serif;');
               badge.textContent = '[内嵌图片已过期: ' + (matched.filename || 'image') + ']';
               img.replaceWith(badge);
-            } else if (matched.inlineUrl) {
-              let finalUrl = matched.inlineUrl;
-              if (finalUrl.startsWith('/api/') && REQUIRES_AUTH && token) {
-                finalUrl += (finalUrl.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(token);
-              }
-              img.setAttribute('src', finalUrl);
+            } else if (matched.viewUrl) {
+              const a = doc.createElement('a');
+              a.setAttribute('href', matched.viewUrl);
+              a.setAttribute('target', '_blank');
+              a.setAttribute('rel', 'noopener noreferrer');
+              a.setAttribute('style', 'display:inline-block;padding:4px 10px;border-radius:6px;background:#f0f9ff;color:#0369a1;border:1px solid #bae6fd;font-size:12px;font-family:sans-serif;text-decoration:none;');
+              a.textContent = '[点击查看内嵌图片: ' + (matched.filename || 'image') + ']';
+              img.replaceWith(a);
             }
           });
         }

@@ -236,12 +236,10 @@ export default {
           }
 
           const downloadable = att.provider === 'pixeldrain' && Boolean(att.id);
-
-          // 内嵌图渲染地址：统一走本服务代理（不暴露 Pixeldrain 且避免防盗链 403）
-          const inlineUrl =
-            downloadable && !expired
-              ? `/api/attachments/${encodeURIComponent(emailId)}/${index}?inline=1`
-              : null;
+          const encodedId = att.id ? encodeURIComponent(att.id) : '';
+          const viewUrl = downloadable && !expired ? `https://pixeldrain.com/u/${encodedId}` : null;
+          const directUrl =
+            downloadable && !expired ? `https://pixeldrain.com/api/file/${encodedId}?download` : null;
 
           return {
             index,
@@ -254,7 +252,8 @@ export default {
             downloadable,
             expired,
             remainingDays,
-            inlineUrl,
+            viewUrl,
+            directUrl,
           };
         })
       );
