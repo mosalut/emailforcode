@@ -19,7 +19,6 @@ export interface Env {
   DB: D1Database;
   SEND_EMAIL?: SendEmailBinding;
   RESEND_API_KEY?: string;
-  IMGBB_API_KEY?: string;
   PIXELDRAIN_API_KEY?: string;
   PIXELDRAIN_RETENTION_DAYS?: string;
   ACCESS_PASSWORD?: string;
@@ -38,7 +37,7 @@ const MAX_OUTGOING_ATTACHMENTS_BYTES = 12 * 1024 * 1024; // 12 MB
 export default {
   /**
    * Cloudflare Email Routing 接收处理器
-   * 收到邮件时，解析附件（图片优先 ImgBB，超限或非图片走 Pixeldrain）后写入 D1 数据库
+   * 收到邮件时，解析附件并统一上传到 Pixeldrain 后写入 D1 数据库
    */
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
     try {
@@ -61,7 +60,7 @@ export default {
       const htmlContent = parsed.html || '';
       const rawSize = message.rawSize || rawBuffer.byteLength;
 
-      // 4. 并行上传附件到 ImgBB / Pixeldrain
+      // 4. 并行上传附件到 Pixeldrain
       const rawAttachments = parsed.attachments || [];
       const attachments: StoredAttachment[] = await Promise.all(
         rawAttachments.map(async (att, idx) => {
@@ -236,19 +235,13 @@ export default {
             }
           }
 
-          const downloadable =
-            (att.provider === 'pixeldrain' && Boolean(att.id)) ||
-            (att.provider === 'imgbb' && Boolean(att.url));
+          const downloadable = att.provider === 'pixeldrain' && Boolean(att.id);
 
-          // 内嵌图渲染地址：ImgBB 走直链，Pixeldrain 走本服务代理（避免暴露 Pixeldrain 且避免防盗链 403）
-          let inlineUrl: string | null = null;
-          if (downloadable && !expired) {
-            if (att.provider === 'imgbb' && att.url) {
-              inlineUrl = att.url;
-            } else if (att.provider === 'pixeldrain' && att.id) {
-              inlineUrl = `/api/attachments/${encodeURIComponent(emailId)}/${index}?inline=1`;
-            }
-          }
+          // 内嵌图渲染地址：统一走本服务代理（不暴露 Pixeldrain 且避免防盗链 403）
+          const inlineUrl =
+            downloadable && !expired
+              ? `/api/attachments/${encodeURIComponent(emailId)}/${index}?inline=1`
+              : null;
 
           return {
             index,
@@ -515,7 +508,7 @@ export default {
           return jsonResponse({ error: '发信失败，未知错误' }, 500);
         }
 
-        // 发信成功后，同步将发出的附件备份到 ImgBB / Pixeldrain，并存入 D1 存根
+        // 发信成功后，同步将发出的附件备份到 Pixeldrain，并存入 D1 存根
         const storedSentAttachments: StoredAttachment[] =
           outgoingFiles.length > 0
             ? await Promise.all(

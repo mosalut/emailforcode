@@ -1,14 +1,12 @@
-export type AttachmentProvider = 'imgbb' | 'pixeldrain' | 'none';
+export type AttachmentProvider = 'pixeldrain' | 'none';
 
 export interface StoredAttachment {
   filename: string;
   mimeType: string;
   size: number;
   provider?: AttachmentProvider;
-  /** Pixeldrain 文件 ID 或 ImgBB 图片 ID */
+  /** Pixeldrain 文件 ID */
   id?: string;
-  /** ImgBB 直链 URL */
-  url?: string;
   /** 邮件内嵌图片 Content-ID (已去除尖括号) */
   contentId?: string;
   /** attachment | inline */
@@ -22,28 +20,9 @@ export interface StoredAttachment {
 }
 
 export interface StorageEnv {
-  IMGBB_API_KEY?: string;
   PIXELDRAIN_API_KEY?: string;
   PIXELDRAIN_RETENTION_DAYS?: string;
 }
-
-// ImgBB 官方单图上限 32 MB，这里留少量余量防止 multipart 开销触发上限
-const IMGBB_MAX_BYTES = 31 * 1000 * 1000;
-
-const IMGBB_SUPPORTED_MIMES = new Set([
-  'image/jpeg',
-  'image/jpg',
-  'image/png',
-  'image/gif',
-  'image/webp',
-  'image/bmp',
-  'image/tiff',
-  'image/x-icon',
-  'image/vnd.microsoft.icon',
-  'image/avif',
-  'image/heic',
-  'image/heif',
-]);
 
 /**
  * 将 postal-mime 或上传内容统一转为 Uint8Array
@@ -90,10 +69,8 @@ function normalizeContentId(cid?: string): string | undefined {
 }
 
 /**
- * 智能上传附件：
- * - 支持的图片格式且 <= 31MB 且配置了 IMGBB_API_KEY -> 优先传 ImgBB（永久保留、直链不防盗链）
- * - 超出限制 / 非图片 / ImgBB 失败 -> 自动降级传 Pixeldrain
- * - 均未配置或上传失败 -> 保留元数据 (provider: 'none')，不影响邮件本身入库
+ * 统一上传附件到 Pixeldrain（包括图片、内嵌图及所有普通文件）
+ * 未配置 PIXELDRAIN_API_KEY 或上传失败时仅保留元数据 (provider: 'none')，不影响邮件正文入库
  */
 export async function uploadAttachment(
   bytes: Uint8Array,
@@ -120,84 +97,37 @@ export async function uploadAttachment(
     uploadedAt: Date.now(),
   };
 
-  if (size === 0) {
+  if (size === 0 || !env.PIXELDRAIN_API_KEY || env.PIXELDRAIN_API_KEY.trim() === '') {
     return { ...baseRecord, provider: 'none' };
   }
 
-  // 1. 图片优先走 ImgBB（未超大小限制且格式支持）
-  const canUseImgbb =
-    Boolean(env.IMGBB_API_KEY && env.IMGBB_API_KEY.trim() !== '') &&
-    IMGBB_SUPPORTED_MIMES.has(mimeType) &&
-    size <= IMGBB_MAX_BYTES;
+  try {
+    const uploadUrl = `https://pixeldrain.com/api/file/${encodeURIComponent(filename)}`;
+    const res = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        ...getPixeldrainAuthHeader(env.PIXELDRAIN_API_KEY),
+        'Content-Type': mimeType,
+      },
+      body: bytes,
+    });
 
-  if (canUseImgbb) {
-    try {
-      const formData = new FormData();
-      const blob = new Blob([bytes], { type: mimeType });
-      formData.append('image', blob, filename);
-
-      const res = await fetch(
-        `https://api.imgbb.com/1/upload?key=${encodeURIComponent(env.IMGBB_API_KEY!.trim())}`,
-        {
-          method: 'POST',
-          body: formData,
-        }
-      );
-
-      if (res.ok) {
-        const json = (await res.json()) as {
-          success?: boolean;
-          data?: { id?: string; url?: string; display_url?: string };
+    if (res.ok) {
+      const json = (await res.json()) as { id?: string; success?: boolean };
+      if (json?.id) {
+        return {
+          ...baseRecord,
+          provider: 'pixeldrain',
+          id: json.id,
+          expired: false,
         };
-        const imageUrl = json?.data?.url || json?.data?.display_url;
-        if (json?.success && imageUrl) {
-          return {
-            ...baseRecord,
-            provider: 'imgbb',
-            id: json.data?.id || '',
-            url: imageUrl,
-            expired: false,
-          };
-        }
-      } else {
-        const errText = await res.text().catch(() => '');
-        console.warn(`[ImgBB Upload Fallback] status=${res.status}, file=${filename}, err=${errText.slice(0, 200)}`);
       }
-    } catch (err) {
-      console.warn(`[ImgBB Upload Exception] file=${filename}`, err);
+    } else {
+      const errText = await res.text().catch(() => '');
+      console.error(`[Pixeldrain Upload Error] status=${res.status}, file=${filename}, err=${errText.slice(0, 200)}`);
     }
-  }
-
-  // 2. 非图片 / 超出 ImgBB 限制 / ImgBB 失败 -> 走 Pixeldrain
-  if (env.PIXELDRAIN_API_KEY && env.PIXELDRAIN_API_KEY.trim() !== '') {
-    try {
-      const uploadUrl = `https://pixeldrain.com/api/file/${encodeURIComponent(filename)}`;
-      const res = await fetch(uploadUrl, {
-        method: 'PUT',
-        headers: {
-          ...getPixeldrainAuthHeader(env.PIXELDRAIN_API_KEY),
-          'Content-Type': mimeType,
-        },
-        body: bytes,
-      });
-
-      if (res.ok) {
-        const json = (await res.json()) as { id?: string; success?: boolean };
-        if (json?.id) {
-          return {
-            ...baseRecord,
-            provider: 'pixeldrain',
-            id: json.id,
-            expired: false,
-          };
-        }
-      } else {
-        const errText = await res.text().catch(() => '');
-        console.error(`[Pixeldrain Upload Error] status=${res.status}, file=${filename}, err=${errText.slice(0, 200)}`);
-      }
-    } catch (err) {
-      console.error(`[Pixeldrain Upload Exception] file=${filename}`, err);
-    }
+  } catch (err) {
+    console.error(`[Pixeldrain Upload Exception] file=${filename}`, err);
   }
 
   return { ...baseRecord, provider: 'none' };
@@ -284,7 +214,7 @@ export async function inspectPixeldrainStatus(
 }
 
 /**
- * 通过 Worker 代理拉取附件流（不暴露第三方域名或跳转到第三方页面）
+ * 通过 Worker 代理拉取 Pixeldrain 附件流（不暴露 Pixeldrain 域名或跳转第三方页面）
  */
 export async function fetchStoredAttachment(
   att: StoredAttachment,
@@ -292,17 +222,6 @@ export async function fetchStoredAttachment(
 ): Promise<{ status: 'ok'; response: Response } | { status: 'expired' } | { status: 'error'; message: string }> {
   if (att.expired) {
     return { status: 'expired' };
-  }
-
-  if (att.provider === 'imgbb' && att.url) {
-    const res = await fetch(att.url);
-    if (res.status === 404 || res.status === 410) {
-      return { status: 'expired' };
-    }
-    if (!res.ok) {
-      return { status: 'error', message: `获取图片失败 (${res.status})` };
-    }
-    return { status: 'ok', response: res };
   }
 
   if (att.provider === 'pixeldrain' && att.id) {

@@ -490,7 +490,7 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
               provider: f.provider || 'none',
               contentId: f.contentId || null,
               disposition: f.disposition || 'attachment',
-              downloadable: Boolean((f.provider === 'pixeldrain' && f.id) || (f.provider === 'imgbb' && f.url)),
+              downloadable: Boolean(f.provider === 'pixeldrain' && f.id),
               expired: Boolean(f.expired),
               remainingDays: typeof f.remainingDays === 'number' ? f.remainingDays : null,
               inlineUrl: null
@@ -554,8 +554,6 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
               ? 'bg-amber-50 text-amber-700 border-amber-200'
               : 'bg-slate-100 text-slate-500 border-slate-200';
             retentionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] border ' + badgeColor + '">剩 ' + f.remainingDays + ' 天</span>';
-          } else if (f.provider === 'imgbb') {
-            retentionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] bg-emerald-50 text-emerald-600 border border-emerald-200">永久</span>';
           }
 
           btn.innerHTML = '<i class="' + fileIcon + ' text-sky-500 att-icon"></i>' +
@@ -641,7 +639,7 @@ export function getHtml(title: string = "Cloudflare Email Inbox", requiresAuth: 
           doc.head.prepend(meta);
         }
 
-        // 解析并替换邮件正文中的 cid: 内嵌图片（ImgBB 直链或本服务代理，不跳转第三方页）
+        // 解析并替换邮件正文中的 cid: 内嵌图片（统一走本服务代理，不跳转第三方页）
         const attachments = email ? getNormalizedAttachments(email) : [];
         if (attachments.length > 0) {
           const cidMap = new Map();
